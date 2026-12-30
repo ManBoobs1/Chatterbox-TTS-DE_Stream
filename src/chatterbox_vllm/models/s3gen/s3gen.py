@@ -156,7 +156,7 @@ class S3Token2Mel(torch.nn.Module):
         # Make sure mel_len = 2 * stoken_len (happens when the input is not padded to multiple of 40ms)
         if ref_mels_24.shape[1] != 2 * ref_speech_tokens.shape[1]:
             logging.warning(
-                "Reference mel length is not equal to 2 * reference token length.\n"
+                "Reference mel length is not equal to 2 * reference token length."
             )
             ref_speech_tokens = ref_speech_tokens[:, :ref_mels_24.shape[1] // 2]
             ref_speech_token_lens[0] = ref_speech_tokens.shape[1]

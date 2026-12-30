@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chatterbox DE Stream</title>
+<style>
+  :root { color-scheme: light dark; --accent: light-dark(#0b6b5d, #5cc8b5); --line: light-dark(#d3d8d6, #3a423f); }
+  body { font: 16px/1.5 system-ui, sans-serif; max-width: 44rem; margin: 0 auto; padding: 2rem 1rem;
+         background: light-dark(#fbfcfb, #161a19); color: light-dark(#1b201e, #e6eae8); }
+  h1 { font-size: 1.4rem; margin: 0 0 1.25rem; }
+  label { display: block; font-weight: 600; margin-bottom: .3rem; }
+  textarea, select, button { font: inherit; color: inherit; border: 1px solid var(--line); border-radius: 6px;
+         background: light-dark(#fff, #1f2523); padding: .55rem .7rem; box-sizing: border-box; }
+  textarea { width: 100%; min-height: 11rem; resize: vertical; }
+  .row { display: flex; flex-wrap: wrap; gap: .75rem; align-items: end; margin: 1rem 0; }
+  .row > div { flex: 1 1 12rem; } select { width: 100%; }
+  button { cursor: pointer; } button:disabled { opacity: .5; cursor: default; }
+  #play { background: var(--accent); border-color: var(--accent); color: light-dark(#fff, #10201c); font-weight: 600; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  #status { min-height: 1.5rem; font-variant-numeric: tabular-nums; }
+  #status.error { color: light-dark(#b3261e, #ff9d94); }
+</style>
+</head>
+<body>
+<h1>Chatterbox DE Stream</h1>
+<label for="text">Text</label>
+<textarea id="text">Guten Morgen! Heute ist Dienstag, der 29.12.2026, es ist 07:30 Uhr. Aktuell sind es -2 °C bei 85 % Luftfeuchtigkeit. Tagsüber wird es wechselnd bewölkt, die Höchstwerte liegen zwischen 3 und 5 °C. Der Wind weht schwach aus Nordwest mit 15 km/h. In der Nacht sinkt die Temperatur auf -4 °C.</textarea>
+<div class="row">
+  <div><label for="voice">Stimme</label><select id="voice"></select></div>
+  <button id="play">Vorlesen</button>
+  <button id="stop" disabled>Stopp</button>
+</div>
+<div id="status" role="status"></div>
+<script>
+const $ = id => document.getElementById(id), RATE = 24000;
+let ctx, abort;
+
+function status(text, error = false) { $("status").textContent = text; $("status").className = error ? "error" : ""; }
+
+async function loadVoices() {
+  try {
+    const { voices, default: preset } = await (await fetch("v1/audio/voices")).json();
+    $("voice").replaceChildren(...voices.map(v =>
+      new Option(v === "builtin" ? "Eingebaute Stimme" : v, v, v === preset, v === preset)));
+  } catch { status("Stimmen konnten nicht geladen werden.", true); }
+}
+
+function stop() { abort?.abort(); ctx?.close(); ctx = abort = null; $("play").disabled = false; $("stop").disabled = true; }
+
+async function play() {
+  stop();
+  const mine = ctx = new AudioContext({ sampleRate: RATE });
+  abort = new AbortController();
+  $("play").disabled = true; $("stop").disabled = false; status("Wird erzeugt …");
+  const start = performance.now();
+  let next = 0, first = 0, gaps = 0, rest = new Uint8Array(0), last;
+  try {
+    const res = await fetch("v1/audio/speech", {
+      method: "POST", signal: abort.signal, headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ input: $("text").value, voice: $("voice").value || null, response_format: "pcm" }) });
+    if (!res.ok) {
+      const detail = (await res.json().catch(() => ({}))).detail;
+      throw new Error(typeof detail === "string" ? detail : `Der Server meldet Fehler ${res.status}.`);
+    }
+    for (const reader = res.body.getReader(); ;) {
+      const { done, value } = await reader.read();
+      if (done || ctx !== mine) break;
+      const bytes = new Uint8Array(rest.length + value.length);
+      bytes.set(rest); bytes.set(value, rest.length);
+      const n = bytes.length >> 1;
+      rest = bytes.slice(n * 2);
+      if (!n) continue;
+      const pcm = new Int16Array(bytes.buffer, 0, n), buffer = ctx.createBuffer(1, n, RATE);
+      buffer.getChannelData(0).set(Float32Array.from(pcm, v => v / 32768));
+      if (!first) first = performance.now() - start;
+      else if (next < ctx.currentTime) gaps++;
+      next = Math.max(next, ctx.currentTime + 0.02);
+      last = ctx.createBufferSource();
+      last.buffer = buffer; last.connect(ctx.destination); last.start(next);
+      next += buffer.duration;
+      status(`Erste Worte nach ${Math.round(first)} ms`);
+    }
+    if (ctx !== mine) return;
+    status(`Erste Worte nach ${Math.round(first)} ms · fertig nach ${((performance.now() - start) / 1000).toFixed(1)} s · ` +
+           (gaps ? `${gaps} Aussetzer` : "keine Aussetzer"));
+    last.onended = () => { if (ctx === mine) stop(); };
+    if (next < ctx.currentTime) stop();
+  } catch (e) {
+    if (e.name === "AbortError") return;
+    stop(); status(e.message, true);
+  }
+}
+$("play").onclick = play;
+$("stop").onclick = () => { stop(); status("Gestoppt."); };
+loadVoices();
+</script>
+</body>
+</html>

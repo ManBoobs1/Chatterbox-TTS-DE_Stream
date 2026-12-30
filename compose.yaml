@@ -1,0 +1,25 @@
+services:
+  chatterbox:
+    build: .
+    image: chatterbox-de-stream:latest
+    container_name: chatterbox
+    restart: unless-stopped
+    ports:
+      - "${PORT:-8000}:8000"
+      - "${WYOMING_PORT:-10200}:10200"  # Home Assistant
+    volumes:
+      - ./voices:/voices:ro
+      - ${DATA_DIR:-chatterbox-data}:/data
+    env_file:
+      - path: .env
+        required: false
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              device_ids: ["${GPU:-0}"]
+              capabilities: [gpu]
+
+volumes:
+  chatterbox-data:

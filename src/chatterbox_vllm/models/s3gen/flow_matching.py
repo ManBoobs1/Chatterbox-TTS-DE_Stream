@@ -198,7 +198,9 @@ class ConditionalCFM(BASECFM):
 class CausalConditionalCFM(ConditionalCFM):
     def __init__(self, in_channels=240, cfm_params=CFM_PARAMS, n_spks=1, spk_emb_dim=80, estimator=None):
         super().__init__(in_channels, cfm_params, n_spks, spk_emb_dim, estimator)
-        self.rand_noise = torch.randn([1, 80, 50 * 300])
+        # Fixed seed: chunks of one text share this noise, and restarts sound the same.
+        self.rand_noise = torch.randn([1, 80, 50 * 300], generator=torch.Generator().manual_seed(0))
+        self.graphs = None  # see graphs.py
 
     @torch.inference_mode()
     def forward(self, mu, mask, n_timesteps, temperature=1.0, spks=None, cond=None):
@@ -220,9 +222,15 @@ class CausalConditionalCFM(ConditionalCFM):
                 shape: (batch_size, n_feats, mel_timesteps)
         """
 
+        if self.graphs is not None:
+            mel = self.graphs(mu, spks, cond, n_timesteps) if temperature == 1.0 else None
+            if mel is not None:
+                return mel, None
         z = self.rand_noise[:, :, :mu.size(2)].to(mu.device).to(mu.dtype) * temperature
-        # fix prompt and overlap part mu and z
-        t_span = torch.linspace(0, 1, n_timesteps + 1, device=mu.device, dtype=mu.dtype)
+        return self.solve_euler(z, t_span=self.time_steps(n_timesteps, mu), mu=mu, mask=mask, spks=spks, cond=cond), None
+
+    def time_steps(self, n_timesteps, like):
+        t_span = torch.linspace(0, 1, n_timesteps + 1, device=like.device, dtype=like.dtype)
         if self.t_scheduler == 'cosine':
             t_span = 1 - torch.cos(t_span * 0.5 * torch.pi)
-        return self.solve_euler(z, t_span=t_span, mu=mu, mask=mask, spks=spks, cond=cond), None
+        return t_span

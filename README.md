@@ -1,277 +1,136 @@
-# vLLM Chatterbox Stream — OpenAI-compatible TTS with real streaming
+# Chatterbox TTS DE Stream
 
-Multilingual text-to-speech ([Chatterbox](https://github.com/resemble-ai/chatterbox))
-served on **vLLM**, exposed through the **OpenAI `/v1/audio/speech` API** with **real
-audio streaming** and low time-to-first-byte. 23 languages, voice cloning.
+Deutsche Sprachausgabe mit eigener Stimme, die schon spricht, während sie noch rechnet.
+[Chatterbox Multilingual V3](https://github.com/resemble-ai/chatterbox) läuft dafür auf
+[vLLM](https://github.com/vllm-project/vllm), mit OpenAI-kompatibler API, Wyoming für Home Assistant und kleiner
+Weboberfläche.
 
-- **Two-stage TTS:** an autoregressive **T3** model (a Llama backbone) emits speech
-  tokens — served by vLLM's `AsyncLLMEngine` with continuous batching — and **S3Gen**
-  (CosyVoice2 flow-matching decoder + HiFi-GAN vocoder) turns them into a 24 kHz waveform.
-- **Real streaming:** with `stream: true` the server emits raw PCM chunks as they are
-  generated, so playback starts in ~1 second instead of waiting for the whole clip.
+Auf einer RTX 3090 (Windows, WSL2) beginnt ein Wetterbericht von 30 Sekunden im Median nach 0,44 Sekunden und läuft
+ohne Lücken durch. Belegt werden dabei bis zu 8 GB Grafikspeicher.
 
-More detail: [`docs/serving.md`](docs/serving.md) (full API & tuning) ·
-[`docs/maintainers-runbook.md`](docs/maintainers-runbook.md) (ops) ·
-[`docs/technical-primer.md`](docs/technical-primer.md) (how it works).
+- **Streaming:** Das erste Audio kommt, sobald etwa eine halbe Sekunde Sprache erzeugt ist, nicht erst am Ende.
+- **Eigene Stimme:** Audiodatei in den Ordner `voices` legen, fertig.
+- **Deutsch:** Datum, Uhrzeit, Temperatur, Einheiten und Beträge werden ausgeschrieben, bevor das Modell sie liest.
+  Aus `29.12., 07:30 Uhr, -2 °C` wird „neunundzwanzigster Dezember, sieben Uhr dreißig, minus zwei Grad Celsius“.
 
----
+## Start mit Docker
 
-## Install
-
-Linux + NVIDIA GPU. Requires `git` and Python 3.10+ (and
-[`uv`](https://pypi.org/project/uv/) for the fast path).
+Voraussetzungen: NVIDIA-Karte (empfohlen ab 12 GB), Docker mit GPU-Zugriff, rund 25 GB Plattenplatz.
 
 ```bash
-git clone https://github.com/wuxuedaifu/vllm-chatterbox-stream.git
-cd vllm-chatterbox-stream
-uv venv && source .venv/bin/activate
-uv pip install -e .            # or: pip install -e .
+git clone https://github.com/ManBoobs1/Chatterbox-TTS-DE_Stream.git
+cd Chatterbox-TTS-DE_Stream
+cp .env.example .env              # Karte und Standardstimme eintragen
+cp /pfad/zu/meine-stimme.wav voices/
+docker compose up -d --build
+docker compose logs -f            # warten auf "Bereit. Stimmen: ..."
 ```
 
-Model weights download automatically from the Hugging Face Hub on first run.
+Der erste Start lädt mehrere GB Modelldaten von Hugging Face, danach liegen sie im Volume `chatterbox-data`.
+Die Weboberfläche ist dann auf <http://localhost:8000>.
 
-## Start the server
+**Windows:** Docker Desktop mit WSL2 und ein aktueller NVIDIA-Treiber unter Windows reichen. Prüfen mit
+`docker run --rm --gpus all ubuntu nvidia-smi`. Das Repo am besten innerhalb von WSL klonen.
+
+**Unraid:** Plugin *Nvidia-Driver* installieren, dazu *Compose Manager* für `docker compose`. `nvidia-smi -L` zeigt
+die Karten. Bei mehreren Karten in `.env` die UUID eintragen (`GPU=GPU-…`), die Nummern können sich ändern. Mit
+`DATA_DIR=/mnt/user/appdata/chatterbox` liegen die Modelldaten im Appdata-Ordner.
+
+## Geschwindigkeit messen
 
 ```bash
-chatterbox-serve --variant multilingual --host 0.0.0.0 --port 8000
+docker exec chatterbox chatterbox-bench            # Wetterbericht, 10 Durchläufe
 ```
 
-Recommended low-latency flag (≈12% faster TTFB, identical audio):
+- **erste Worte:** Zeit von der Anfrage bis zum ersten Audio.
+- **ohne Lücken ab:** frühester Zeitpunkt, ab dem die Wiedergabe ohne Aussetzer durchläuft. Liegt er deutlich
+  später, ist das erste Stück zu klein oder die Karte zu langsam.
 
-```bash
-CHATTERBOX_T3_CUDA_GRAPHS=1 chatterbox-serve --variant multilingual --port 8000
-```
+Stellschrauben in `.env`, danach `docker compose up -d`:
 
-| Flag | Default | Meaning |
+| Variable | Standard | Wirkung |
 |---|---|---|
-| `--variant` | `multilingual` | `multilingual` (23 langs) or `english` |
-| `--host` / `--port` | `0.0.0.0` / `8000` | bind address |
-| `--voices` | `voices/voices.json` | voice-preset file |
-| `--max-batch-size` | `16` | vLLM `max_num_seqs` + scheduler concurrency budget |
-| `--max-model-len` | `1000` | max speech tokens per request |
+| `CHATTERBOX_CFM_STEPS` | 6 | Weniger ist schneller, kostet aber Qualität. Original: 10 |
+| `CHATTERBOX_REFERENCE_SECONDS` | 6 | Genutzte Länge des Sprachsamples (3 bis 10), kürzer beschleunigt jedes Stück |
+| `CHATTERBOX_FIRST_CHUNK_TOKENS` | 12 | Größe des ersten Stücks, 25 Tokens sind eine Sekunde |
+| `CHATTERBOX_CHUNK_TOKENS` | 25 | Mindestgröße der weiteren Stücke |
+| `CHATTERBOX_SEGMENT_CHARS` | 220 | Maximale Textlänge, die am Stück erzeugt wird |
+| `CHATTERBOX_CFG_SCALE` | 0.5 | Wie streng sich das Modell an den Text hält |
+| `CHATTERBOX_MAX_BATCH_SIZE` | 4 | Gleichzeitige Anfragen in T3, kleiner spart Speicher |
+| `CHATTERBOX_CUDA_GRAPHS` | 1 | Schnellere Berechnung, dafür längerer Start und mehr Grafikspeicher |
+| `CHATTERBOX_S3GEN_WEIGHTS` | s3gen.pt | `s3gen_v3.pt` ist ein neu trainierter Vocoder von Resemble, undokumentiert, zum Vergleichen |
+| `CHATTERBOX_MODEL_REVISION` | `5bb1f6e…` | Geprüfter Stand des Modells auf Hugging Face, `main` nimmt immer den neuesten |
 
----
+## Home Assistant
 
-## Run with Docker
+Der Container spricht neben der API auch das Wyoming-Protokoll auf Port 10200. In Home Assistant:
 
-The image bundles the server and runs `chatterbox-serve` on port 8000. An NVIDIA GPU
-and the NVIDIA Container Toolkit are required at runtime.
+1. *Einstellungen → Geräte & Dienste → Integration hinzufügen → Wyoming Protocol*. Als Host die IP-Adresse des
+   Rechners eintragen, auf dem der Container läuft, als Port `10200`. `localhost` geht nur auf demselben Rechner.
+2. *Einstellungen → Sprachassistenten*, den Assistenten öffnen und unter *Text-zu-Sprache* „Chatterbox“ mit der
+   gewünschten Stimme wählen. Ohne Auswahl gilt die Standardstimme.
 
-**Build:**
+Antworten eines Sprachmodells werden Satz für Satz gesprochen, während der Text noch entsteht. Neue Dateien in
+`voices` erscheinen von selbst, spätestens nach dem Neuladen der Integration. Findet Home Assistant den Dienst
+nicht, blockiert meist die Firewall des Rechners den Port. In `.env` ändert `WYOMING_PORT` den Port, `CHATTERBOX_WYOMING_PORT=0`
+schaltet den Dienst ab. Er hat keine Anmeldung und gehört nicht offen ins Internet.
+
+## API
+
+`POST /v1/audio/speech`, kompatibel zu OpenAI. `pcm` und `wav` werden gestreamt, `mp3`, `opus`, `aac` und `flac`
+kommen am Stück. PCM ist 16 Bit, 24 kHz, mono.
 
 ```bash
-docker build -t vllm-chatterbox-stream .
+curl -N http://localhost:8000/v1/audio/speech -H 'Content-Type: application/json' \
+  -d '{"input": "Es ist 14:30 Uhr bei 3 °C.", "voice": "meine-stimme", "response_format": "pcm"}' \
+  | ffplay -autoexit -nodisp -f s16le -ar 24000 -
 ```
 
-**Run** (mount a Hugging Face cache so weights download only once):
-
-```bash
-docker run --gpus all -p 8000:8000 \
-  -v $HOME/.cache/huggingface:/root/.cache/huggingface \
-  vllm-chatterbox-stream
-```
-
-Enable the low-latency CUDA-graphs path:
-
-```bash
-docker run --gpus all -p 8000:8000 \
-  -e CHATTERBOX_T3_CUDA_GRAPHS=1 \
-  -v $HOME/.cache/huggingface:/root/.cache/huggingface \
-  vllm-chatterbox-stream
-```
-
-The server is then reachable at `http://localhost:8000/v1/audio/speech`.
-
----
-
-## Real streaming & TTFB
-
-With `stream: true` the response is a chunked `audio/pcm` body: T3 speech tokens are
-consumed as deltas and an `S3GenStreamer` re-decodes the growing prefix into ~1 s audio
-chunks (HiFi-GAN `cache_source` + overlap-fade), so the first audio arrives long before
-generation finishes.
-
-**Measured on one A100 (vLLM 0.10.0):**
-
-| Metric | Streaming | Non-streaming |
+| Feld | Standard | |
 |---|---|---|
-| Time-to-first-byte (Arabic, ~17 s clip) | **≈ 1.1 s** | ≈ 7.6 s (~7× slower) |
-| Single-request TTFB p50 (short EN, CUDA graphs on) | **≈ 0.68 s** | — |
-| Inter-chunk gap | ≈ 0.6 s | n/a |
-| Real-time factor (RTF) | ≈ 0.5 | ≈ 0.5 |
+| `input` | | Text |
+| `voice` | Standardstimme | Dateiname in `voices` ohne Endung, oder `builtin` |
+| `response_format` | `mp3` | `pcm`, `wav`, `mp3`, `opus`, `aac`, `flac` |
+| `stream` | `true` | `false` liefert auch `pcm` und `wav` am Stück |
+| `language` | `de` | außerdem ar, da, el, en, es, fi, fr, hi, it, ms, nl, no, pl, pt, sv, sw, tr |
+| `exaggeration` | 0.5 | Ausdrucksstärke |
+| `temperature`, `top_p`, `min_p`, `repetition_penalty`, `seed` | 0.8, 1.0, 0.05, 1.2, – | Werte des Originals |
+| `normalize` | `true` | Zahlen und Einheiten auf Deutsch ausschreiben |
 
-### TTFB tuning (streaming)
+Außerdem: `GET /v1/audio/voices`, `GET /v1/models`, `GET /health` und `POST /v1/audio/normalize`, das zeigt,
+was das Modell wirklich zu lesen bekommt. Die API hat keine Anmeldung und gehört nicht offen ins Internet.
 
-| Setting | Default | Effect (measured) |
-|---|---|---|
-| Startup warmup | **on** | Throwaway generation at startup so the first real request skips cold-start (~1.5 s → ~0.81 s). Disable with `CHATTERBOX_SKIP_WARMUP=1`. |
-| `CHATTERBOX_T3_CUDA_GRAPHS=1` | off | vLLM CUDA graphs for T3. **TTFB 809 → 714 ms (−12%)**, audio identical (corr 0.9999). **Recommended on.** |
-| `CHATTERBOX_STREAM_FIRST_HOP` | 12 | Smaller first hop emits the first chunk sooner (tune to taste). |
-| `CHATTERBOX_STREAM_NTIMESTEPS` | — | Fewer CFM decode steps roughly halve decode time (some quality cost). |
+## Wie es funktioniert
 
-> Note: PCM is currently the only streaming format (`mp3`/`opus` containers are
-> non-streaming for now). Streaming re-decodes the prefix each chunk (O(N²) total
-> compute — fine for sentence-length inputs; incremental caching is a future optimization).
+Der Text wird ausgeschrieben und in Abschnitte geteilt. T3, ein Llama-Modell auf vLLM, macht daraus 25 Sprach-Tokens
+pro Sekunde Audio. S3Gen wandelt sie laufend in Ton um und blendet die Stücke über 160 ms ineinander. Hängt S3Gen
+hinterher, werden die Stücke von selbst größer.
 
----
+Gegenüber [vllm-chatterbox-stream](https://github.com/wuxuedaifu/vllm-chatterbox-stream), dem Ausgangspunkt:
 
-## Concurrency
+- V3 statt des ersten Multilingual-Modells, mit dessen Tokenizer und Textaufbereitung.
+- Die Steuerung durch den Text (Classifier-Free Guidance) rechnet jetzt beide Hälften mit eigenem Zwischenspeicher.
+  Vorher landete nur die Hälfte mit Text im KV-Cache.
+- Erzeugte Tokens bekommen die gelernten Positionen des Originals, die vorher fehlten.
+- S3Gen läuft über aufgezeichnete CUDA-Graphen, das verkürzt die Zeit bis zum ersten Ton deutlich.
+- Deutsche Textaufbereitung, Aufteilung in Abschnitte, Stimmen als Ordner, Weboberfläche, Wyoming, Messwerkzeug.
 
-`chatterbox-serve` runs on vLLM's `AsyncLLMEngine` with continuous batching. The
-scheduler admits up to `--max-batch-size` (default 16) requests so they batch together;
-a separate, smaller semaphore bounds concurrent S3Gen decodes
-(`CHATTERBOX_S3GEN_CONC`, default 2) so they don't thrash VRAM.
+Bekannte Grenzen: vLLM ist auf 0.10.0 festgelegt, weil `models/t3/t3.py` in dessen Innenleben eingreift. Einen Filter
+gegen erfundene Laute hat das Streaming nicht, nur eine Längengrenze pro Abschnitt. Das Original versieht seine
+Ausgabe mit einem unhörbaren Wasserzeichen (Perth), dieses Projekt nicht.
 
-**Closed-loop HTTP load test (A100, T3 CUDA graphs on, 79-char EN input)** — at each
-concurrency level `N`, `N` virtual users each stream a request, await completion, and
-repeat for a fixed window. Metrics over successful requests:
-
-| Concurrency (N) | TTFB p50 | TTFB p95 | Throughput (req/s) | Errors |
-|---|---|---|---|---|
-| 1 | 0.68 s | 0.71 s | 0.45 | 0% |
-| 2 | 1.07 s | 1.19 s | 0.33 | 0% |
-| 4 | 1.98 s | — | 0.47 | 0% |
-| 8 | 3.72 s | — | 0.43 | 0% |
-| 16 | 4.47 s | — | 0.37 | 0% |
-| 32 | 18.6 s | — | 0.45 | 0% |
-
-TTFB stays roughly flat up to the batch capacity (16); beyond it, requests queue and
-TTFB climbs — raise `--max-batch-size` (more VRAM) or add GPU replicas. **Throughput
-holds at ~0.4 req/s regardless of N: that is the single-GPU compute ceiling** (≈2
-concurrent requests already saturate the GPU), not a bug. Scale total throughput with
-faster per-request compute (CUDA graphs, fewer CFM steps) or more replicas.
-
-Reproduce with `test_scripts/concurrency_test.py` (closed-loop tester; writes a
-CSV + Markdown table).
-
----
-
-## API endpoints
-
-| Method & path | Purpose |
-|---|---|
-| `POST /v1/audio/speech` | synthesize speech (non-streaming or streaming) |
-| `GET /v1/models` | list the served model (`chatterbox`) |
-| `GET /health` | readiness probe → `{"status":"ok"}` |
-
-### Usage
-
-**curl — non-streaming** (returns the whole clip):
+## Tests
 
 ```bash
-curl -s -X POST http://localhost:8000/v1/audio/speech \
-  -H 'Content-Type: application/json' \
-  -d '{"model":"chatterbox","input":"Hello from Chatterbox.","voice":"uae_man","language":"en","response_format":"mp3"}' \
-  -o out.mp3
+pip install -e '.[dev]' -c constraints.txt
+git clone https://github.com/resemble-ai/chatterbox /tmp/chatterbox
+CHATTERBOX_REFERENCE=/tmp/chatterbox pytest
 ```
 
-**curl — streaming** (low TTFB; raw PCM chunks piped straight to a player):
+Die Tests vergleichen Prompt, T3-Tokens und S3Gen mit dem Originalcode. Sie nutzen Zufallsgewichte und brauchen
+weder GPU noch Modell. Ohne `CHATTERBOX_REFERENCE` werden die Vergleiche übersprungen.
 
-```bash
-curl -N -X POST http://localhost:8000/v1/audio/speech \
-  -H 'Content-Type: application/json' \
-  -d '{"model":"chatterbox","input":"مرحبا بالعالم","voice":"uae_man","language":"ar","stream":true,"response_format":"pcm"}' \
-  --output - | aplay -r 24000 -f S16_LE -c 1
-```
+## Lizenz
 
-**OpenAI Python client** (Chatterbox extras go through `extra_body`):
-
-```python
-from openai import OpenAI
-
-client = OpenAI(base_url="http://localhost:8000/v1", api_key="not-needed")
-
-# Non-streaming
-resp = client.audio.speech.create(
-    model="chatterbox",
-    voice="uae_man",
-    input="Hello from Chatterbox.",
-    response_format="mp3",
-    extra_body={"language": "en", "exaggeration": 0.5},
-)
-resp.stream_to_file("out.mp3")
-
-# Streaming: write PCM chunks as they arrive
-with client.audio.speech.with_streaming_response.create(
-    model="chatterbox",
-    voice="uae_man",
-    input="Hello from Chatterbox.",
-    response_format="pcm",
-    extra_body={"language": "en", "stream": True},
-) as resp:
-    with open("out.pcm", "wb") as f:
-        for chunk in resp.iter_bytes():
-            f.write(chunk)   # raw int16, 24 kHz, mono
-```
-
-### Request — `POST /v1/audio/speech` (JSON)
-
-| Field | Type | Default | Meaning |
-|---|---|---|---|
-| `model` | string | `chatterbox` | model id |
-| `input` | string | **required** | text to synthesize |
-| `voice` | string | `default` | preset name from `voices/voices.json` |
-| `reference_audio` | string | `null` | base64 or `http(s)` URL clip to clone (overrides `voice`) |
-| `response_format` | string | `mp3` | `mp3` \| `wav` \| `opus` \| `flac` \| `pcm` \| `aac` |
-| `stream` | bool | `false` | stream audio chunks as generated (use `pcm`) |
-| `speed` | float | `1.0` | playback speed, `0 < speed ≤ 4` |
-| `language` | string | `en` | one of 23 codes (see below) |
-| `exaggeration` | float | `0.5` | emotion intensity, `0–1` |
-| `vad` | bool | `true` | drop hallucinated non-speech (Silero VAD; non-streaming) |
-| `temperature` | float | `0.8` | sampling |
-| `top_p` / `min_p` / `repetition_penalty` | float | `0.8` / `0.1` / `2.0` | sampling |
-
-### Response
-
-- **Non-streaming:** HTTP body = the audio file, `Content-Type: audio/<response_format>`.
-- **Streaming** (`stream: true`): chunked `audio/pcm` body emitted as generated — raw
-  little-endian **int16, 24 kHz, mono**.
-- **Errors:** JSON `{"error": "..."}` — `400` (bad voice/language), `503` (engine not
-  ready), `500` (other).
-
-**Voices:** edit `voices/voices.json` (`name → reference clip path`, or `null` for the
-built-in default). Keep reference clips ~6–10 s of clean speech.
-
----
-
-## Language samples
-
-23 languages, all generated by this server. Codes:
-`ar da de el en es fi fr he hi it ja ko ms nl no pl pt ru sv sw tr zh`.
-
-| Language | Code | Sample | Language | Code | Sample |
-|---|---|---|---|---|---|
-| Arabic | `ar` | [▶](docs/samples/lang/lang_ar.mp3) | Japanese | `ja` | [▶](docs/samples/lang/lang_ja.mp3) |
-| Danish | `da` | [▶](docs/samples/lang/lang_da.mp3) | Korean | `ko` | [▶](docs/samples/lang/lang_ko.mp3) |
-| German | `de` | [▶](docs/samples/lang/lang_de.mp3) | Malay | `ms` | [▶](docs/samples/lang/lang_ms.mp3) |
-| Greek | `el` | [▶](docs/samples/lang/lang_el.mp3) | Dutch | `nl` | [▶](docs/samples/lang/lang_nl.mp3) |
-| English | `en` | [▶](docs/samples/lang/lang_en.mp3) | Norwegian | `no` | [▶](docs/samples/lang/lang_no.mp3) |
-| Spanish | `es` | [▶](docs/samples/lang/lang_es.mp3) | Polish | `pl` | [▶](docs/samples/lang/lang_pl.mp3) |
-| Finnish | `fi` | [▶](docs/samples/lang/lang_fi.mp3) | Portuguese | `pt` | [▶](docs/samples/lang/lang_pt.mp3) |
-| French | `fr` | [▶](docs/samples/lang/lang_fr.mp3) | Russian | `ru` | [▶](docs/samples/lang/lang_ru.mp3) |
-| Hebrew | `he` | [▶](docs/samples/lang/lang_he.mp3) | Swedish | `sv` | [▶](docs/samples/lang/lang_sv.mp3) |
-| Hindi | `hi` | [▶](docs/samples/lang/lang_hi.mp3) | Swahili | `sw` | [▶](docs/samples/lang/lang_sw.mp3) |
-| Italian | `it` | [▶](docs/samples/lang/lang_it.mp3) | Turkish | `tr` | [▶](docs/samples/lang/lang_tr.mp3) |
-|  |  |  | Chinese | `zh` | [▶](docs/samples/lang/lang_zh.mp3) |
-
-Regenerate the set with `test_scripts/multilang_test.py`.
-
----
-
-## Known limitation — audio hallucinations
-
-Chatterbox itself has a known defect: generated speech can occasionally contain
-**hallucinated, blurry, or garbled non-speech artifacts** (buzzing, breaths, or
-meaningful-sounding rambling past the end of the text). The non-streaming path mitigates
-this with a **Silero VAD post-filter** (enabled by default; disable per request with
-`"vad": false`) that keeps only speech regions, plus a text-proportional `max_tokens`
-cap to bound rambling. These reduce the problem substantially but **do not eliminate it
-entirely** — it is an upstream model limitation, not a server bug. VAD is not yet applied
-to the streaming path (it needs a causal hangover buffer — planned).
-
----
-
-## License
-
-MIT. Chatterbox © 2025 Resemble AI; vLLM port © 2025 David Jia Wei Li. See
-[`LICENSE`](LICENSE).
+MIT, siehe [LICENSE](LICENSE). Verwendete Projekte und ihre Lizenzen stehen in [NOTICE](NOTICE). Klone nur Stimmen,
+für die du die Erlaubnis hast.

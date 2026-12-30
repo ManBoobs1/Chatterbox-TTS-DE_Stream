@@ -1,0 +1,31 @@
+Chatterbox TTS DE Stream
+========================
+
+This project is licensed under the MIT license, see LICENSE. It is based on:
+
+* vllm-chatterbox-stream, https://github.com/wuxuedaifu/vllm-chatterbox-stream (MIT)
+  Starting point of this repository (commit 0414a33).
+* chatterbox-vllm, https://github.com/randombk/chatterbox-vllm (MIT)
+  Copyright (c) 2025 David Jia Wei Li. Basis of the project above.
+* Chatterbox, https://github.com/resemble-ai/chatterbox (MIT)
+  Copyright (c) 2025 Resemble AI. T3, S3Gen, voice encoder and tokenizer.
+
+Files below src/chatterbox_vllm/models/s3gen and s3tokenizer contain code from
+the following projects. The original notices are kept in the files. Apache-2.0 is
+included as licenses/Apache-2.0.txt.
+
+* CosyVoice, https://github.com/FunAudioLLM/CosyVoice (Apache-2.0)
+  Copyright (c) 2024 Alibaba Inc
+* WeNet, Copyright (c) 2020-2021 Mobvoi Inc. (Apache-2.0)
+* ESPnet, https://github.com/espnet/espnet (Apache-2.0)
+  Copyright (c) 2019 Shigeki Karita, (c) 2020 Johns Hopkins University (Shinji Watanabe)
+* 3D-Speaker, https://github.com/alibaba-damo-academy/3D-Speaker (Apache-2.0)
+* S3Tokenizer, https://github.com/xingchensong/S3Tokenizer (Apache-2.0)
+* Matcha-TTS, https://github.com/shivammehta25/Matcha-TTS (MIT)
+* HiFi-GAN, https://github.com/jik876/hifi-gan (MIT)
+* Real-Time-Voice-Cloning, https://github.com/CorentinJ/Real-Time-Voice-Cloning (MIT)
+
+The files were changed for this project; the Git history shows how.
+
+The model weights are not part of this repository. They are downloaded from
+https://huggingface.co/ResembleAI/chatterbox at the first start.

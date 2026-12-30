@@ -1,93 +1,73 @@
-"""Streaming S3Gen decode: turn a growing speech-token prefix into audio chunks.
+"""Turns a growing list of speech tokens into audio chunks.
 
-Port of CosyVoice2's token2wav streaming loop adapted to Chatterbox's S3Gen API
-(finalize-based lookahead + HiFi-GAN cache_source + overlap fade). vllm-free so
-the chunk/cache bookkeeping is unit-testable on CPU.
+Follows CosyVoice2's token2wav loop: each chunk decodes the whole prefix, takes
+the new mel frames and cross-fades 160 ms with the previous chunk.
 """
-import numpy as np
+from typing import Optional
+
 import torch
 
-
-def fade_in_out(fade_in: torch.Tensor, fade_out: torch.Tensor, window: torch.Tensor) -> torch.Tensor:
-    """Cross-fade the start of `fade_in` with the tail of `fade_out` over `window` (len 2*overlap)."""
-    overlap = window.shape[0] // 2
-    fade_in = fade_in.clone()
-    fade_in[..., :overlap] = (
-        fade_in[..., :overlap] * window[:overlap]
-        + fade_out[..., -overlap:] * window[overlap:]
-    )
-    return fade_in
+SAMPLES_PER_TOKEN = 960  # 24 kHz / 25 tokens per second
+MEL_OVERLAP = 8  # frames of 480 samples
 
 
 class S3GenStreamer:
-    """Per-request streaming decoder. Call push(all_tokens, finalize) repeatedly.
-
-    `all_tokens` is the full generated speech-token prefix so far (1D LongTensor).
-    Returns a waveform chunk [1, T] (cpu) when a hop's worth of new audio is ready,
-    else None. The final call (finalize=True) flushes the tail.
-    """
-
-    def __init__(self, s3gen, s3gen_ref, n_timesteps: int = 10,
-                 token_hop_len: int = 25, first_hop_len: int = None,
-                 mel_cache_len: int = 8, source_cache_len: int = 8 * 480):
+    def __init__(self, s3gen, ref: dict, n_timesteps: int = 10,
+                 first_chunk_tokens: int = 12, chunk_tokens: int = 25):
         self.s3gen = s3gen
-        self.ref = s3gen_ref
+        self.ref = ref
         self.n_timesteps = n_timesteps
-        self.token_hop_len = token_hop_len
-        # Smaller first hop => first audio chunk emitted sooner (lower TTFB) with
-        # no steady-state quality change. Defaults to token_hop_len.
-        self.first_hop_len = first_hop_len if first_hop_len is not None else token_hop_len
-        self.token_mel_ratio = s3gen.flow.token_mel_ratio
-        self.pre_lookahead_len = s3gen.flow.pre_lookahead_len
-        self.mel_cache_len = mel_cache_len
-        self.source_cache_len = source_cache_len
-        self.speech_window = torch.from_numpy(np.hamming(2 * source_cache_len)).float()
-        self.token_offset = 0
-        self.hift_cache = None  # {'mel','source','speech'}
+        self.first_chunk_tokens = first_chunk_tokens
+        self.chunk_tokens = chunk_tokens
+        self.lookahead = s3gen.flow.pre_lookahead_len
+        self.mel_ratio = s3gen.flow.token_mel_ratio
+        self.overlap = MEL_OVERLAP * 480
+        self.window = torch.hamming_window(2 * self.overlap, periodic=False)
+        self.offset = 0  # tokens already turned into mel frames
+        self._mel = self._source = self._speech = None
 
-    def _hop(self) -> int:
-        return self.first_hop_len if self.token_offset == 0 else self.token_hop_len
+    def tokens_needed(self) -> int:
+        """Total number of tokens required before the next chunk can be decoded."""
+        hop = self.first_chunk_tokens if self.offset == 0 else self.chunk_tokens
+        return self.offset + hop + self.lookahead
 
-    def next_need(self) -> int:
-        """Tokens beyond token_offset required before the next chunk can be emitted."""
-        return self._hop() + self.pre_lookahead_len
+    @torch.inference_mode()
+    def decode(self, tokens: torch.Tensor, final: bool, drop_last_token: bool = False) -> Optional[torch.Tensor]:
+        """Decode everything new in `tokens` (the full prefix, 1-D). Returns 1-D audio.
 
-    def push(self, all_tokens: torch.Tensor, finalize: bool):
-        n = int(all_tokens.shape[0])
-        hop = self._hop()
-        need = hop + self.pre_lookahead_len
-        if not finalize and (n - self.token_offset) < need:
+        Uses all tokens present, not just one hop: on a slow GPU chunks grow and
+        the number of decodes shrinks, so generation does not fall behind.
+        """
+        if len(tokens) <= self.lookahead:
             return None
-
-        if finalize:
-            tok = all_tokens.unsqueeze(0)
-        else:
-            tok = all_tokens[: self.token_offset + need].unsqueeze(0)
-
         mel = self.s3gen.flow_inference(
-            speech_tokens=tok, ref_dict=self.ref, finalize=finalize, n_timesteps=self.n_timesteps)
-        if isinstance(mel, tuple):
-            mel = mel[0]
-        mel = mel[:, :, self.token_offset * self.token_mel_ratio:]
-
-        if self.hift_cache is not None:
-            mel = torch.cat([self.hift_cache["mel"], mel], dim=2)
-            cache_source = self.hift_cache["source"]
+            tokens.unsqueeze(0), ref_dict=self.ref, finalize=final, n_timesteps=self.n_timesteps)
+        mel = mel[:, :, self.offset * self.mel_ratio:]
+        first = self._mel is None
+        if first:
+            source = torch.zeros(1, 1, 0, device=mel.device)
         else:
-            cache_source = torch.zeros(1, 1, 0, device=mel.device)
+            mel, source = torch.cat([self._mel, mel], dim=2), self._source
 
-        speech, source = self.s3gen.hift_inference(speech_feat=mel, cache_source=cache_source)
-
-        if self.hift_cache is not None:
-            speech = fade_in_out(speech, self.hift_cache["speech"], self.speech_window.to(speech.device))
-
-        if not finalize:
-            self.hift_cache = {
-                "mel": mel[:, :, -self.mel_cache_len:],
-                "source": source[:, :, -self.source_cache_len:],
-                "speech": speech[:, -self.source_cache_len:],
-            }
-            speech = speech[:, : -self.source_cache_len]
-            self.token_offset += hop
-
-        return speech.cpu()
+        speech, source = self.s3gen.hift_inference(mel, cache_source=source)
+        if first:
+            fade = self.s3gen.trim_fade  # reduces spill-over from the voice sample
+            n = min(len(fade), speech.shape[1])
+            speech[:, :n] *= fade[:n]
+        else:
+            window = self.window.to(speech.device)
+            speech[:, : self.overlap] = (speech[:, : self.overlap] * window[: self.overlap]
+                                         + self._speech * window[self.overlap:])
+        if final:
+            if drop_last_token and len(tokens) > self.lookahead + 1:
+                # Same as the reference: the token right before the end decodes to noise.
+                speech = speech[:, :-SAMPLES_PER_TOKEN]
+            n = min(240, speech.shape[1])
+            speech[:, speech.shape[1] - n:] *= torch.linspace(1, 0, n, device=speech.device)
+        else:
+            self._mel = mel[:, :, -MEL_OVERLAP:]
+            self._source = source[:, :, -self.overlap:]
+            self._speech = speech[:, -self.overlap:]
+            speech = speech[:, : -self.overlap]
+            self.offset = len(tokens) - self.lookahead
+        return speech[0].float().cpu()
