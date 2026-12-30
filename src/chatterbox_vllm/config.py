@@ -30,6 +30,10 @@ class Settings:
     # "s3gen_v3.pt" has a retrained vocoder. Resemble published it with V3, but uses s3gen.pt itself.
     s3gen_weights: str = _field("S3GEN_WEIGHTS", "s3gen.pt")
 
+    # Decoder distilled for Chatterbox Turbo. Needs only two steps and replaces s3gen_weights and cfm_steps.
+    turbo_decoder: bool = _field("TURBO_DECODER", False, bool)
+    turbo_revision: str = _field("TURBO_REVISION", "749d1c1a46eb10492095d68fbcf55691ccf137cd")
+
     # T3 (vLLM)
     max_batch_size: int = _field("MAX_BATCH_SIZE", 4, int)
     max_model_len: int = _field("MAX_MODEL_LEN", 1500, int)
@@ -42,6 +46,10 @@ class Settings:
     chunk_tokens: int = _field("CHUNK_TOKENS", 25, int)
     reference_seconds: float = _field("REFERENCE_SECONDS", 6.0, float)
     segment_chars: int = _field("SEGMENT_CHARS", 220, int)
+
+    @property
+    def flow_steps(self) -> int:
+        return 2 if self.turbo_decoder else self.cfm_steps
 
     def __post_init__(self):
         if self.first_chunk_tokens < 5:

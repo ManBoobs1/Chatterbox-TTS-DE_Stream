@@ -50,7 +50,7 @@ class S3Token2Mel(torch.nn.Module):
 
     TODO: make these modules configurable?
     """
-    def __init__(self, use_fp16: bool = False):
+    def __init__(self, use_fp16: bool = False, meanflow: bool = False):
         super().__init__()
         self.tokenizer = S3Tokenizer("speech_tokenizer_v2_25hz")
         self.mel_extractor = mel_spectrogram # TODO: make it a torch module?
@@ -84,6 +84,7 @@ class S3Token2Mel(torch.nn.Module):
             num_mid_blocks=12,
             num_heads=8,
             act_fn='gelu',
+            meanflow=meanflow,
         )
         cfm_params = DictConfig({
             "sigma_min": 1e-06,
@@ -231,8 +232,8 @@ class S3Token2Wav(S3Token2Mel):
     TODO: make these modules configurable?
     """
 
-    def __init__(self, use_fp16: bool = False):
-        super().__init__(use_fp16=use_fp16)
+    def __init__(self, use_fp16: bool = False, meanflow: bool = False):
+        super().__init__(use_fp16=use_fp16, meanflow=meanflow)
 
         f0_predictor = ConvRNNF0Predictor()
         self.mel2wav = HiFTGenerator(

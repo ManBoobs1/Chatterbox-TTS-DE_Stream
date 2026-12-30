@@ -30,8 +30,8 @@ class _Bucket:
         self.graph = self.out = None
 
     def solve(self) -> torch.Tensor:
-        return self.decoder.solve_euler(self.noise, t_span=self.t_span, mu=self.mu, mask=self.mask,
-                                        spks=self.spks, cond=self.cond)
+        return self.decoder.solve(self.noise, t_span=self.t_span, mu=self.mu, mask=self.mask,
+                                  spks=self.spks, cond=self.cond)
 
     def record(self, pool) -> None:
         graph = torch.cuda.CUDAGraph()

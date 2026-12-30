@@ -109,6 +109,7 @@ class ConditionalDecoder(nn.Module):
         num_mid_blocks=12,
         num_heads=8,
         act_fn="gelu",
+        meanflow=False,
     ):
         """
         This decoder requires an input with the same shape of the target. So, if your text content
@@ -211,6 +212,8 @@ class ConditionalDecoder(nn.Module):
         self.final_block = CausalBlock1D(channels[-1], channels[-1]) if self.causal else Block1D(channels[-1], channels[-1])
         self.final_proj = nn.Conv1d(channels[-1], self.out_channels, 1)
         self.initialize_weights()
+        # Distilled decoders (MeanFlow) also know where the step ends, hence need fewer steps.
+        self.time_embed_mixer = nn.Linear(2 * time_embed_dim, time_embed_dim, bias=False) if meanflow else None
 
     def initialize_weights(self):
         for m in self.modules():
@@ -226,7 +229,7 @@ class ConditionalDecoder(nn.Module):
                 if m.bias is not None:
                     nn.init.constant_(m.bias, 0)
 
-    def forward(self, x, mask, mu, t, spks=None, cond=None):
+    def forward(self, x, mask, mu, t, spks=None, cond=None, r=None):
         """Forward pass of the UNet1DConditional model.
 
         Args:
@@ -235,6 +238,7 @@ class ConditionalDecoder(nn.Module):
             t (_type_): shape (batch_size)
             spks (_type_, optional): shape: (batch_size, condition_channels). Defaults to None.
             cond (_type_, optional): placeholder for future use. Defaults to None.
+            r (_type_, optional): end time of the step, only for MeanFlow. shape (batch_size)
 
         Raises:
             ValueError: _description_
@@ -246,6 +250,9 @@ class ConditionalDecoder(nn.Module):
 
         t = self.time_embeddings(t).to(t.dtype)
         t = self.time_mlp(t)
+        if self.time_embed_mixer is not None:
+            r = self.time_mlp(self.time_embeddings(r).to(t.dtype))
+            t = self.time_embed_mixer(torch.cat([t, r], dim=1))
 
         x = pack([x, mu], "b * t")[0]
 

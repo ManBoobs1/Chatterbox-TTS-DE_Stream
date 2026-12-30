@@ -184,7 +184,7 @@ class TTSEngine:
                 raise
 
     async def _decode_segment(self, segment: _Segment, ref: dict) -> AsyncIterator[np.ndarray]:
-        streamer = S3GenStreamer(self.c.s3gen, ref, self.settings.cfm_steps,
+        streamer = S3GenStreamer(self.c.s3gen, ref, self.settings.flow_steps,
                                  self.settings.first_chunk_tokens, self.settings.chunk_tokens)
         while True:
             while not (segment.done or segment.error or len(segment.tokens) >= streamer.tokens_needed()):
@@ -240,7 +240,7 @@ class TTSEngine:
     async def warmup(self) -> None:
         """Encodes all voices and runs two generations, so the first request is fast."""
         if self.settings.cuda_graphs and self.device == "cuda":
-            await self._run(enable_graphs, self.c.s3gen, self.settings.cfm_steps)
+            await self._run(enable_graphs, self.c.s3gen, self.settings.flow_steps)
         for name in self.store.names():
             try:
                 await self._run(self.c.voices.get, self.store.resolve(name)[1])

@@ -51,6 +51,50 @@ def test_voice_and_mel_match_original(s3gens, ref_wav, monkeypatch):
     assert ours.flow_inference(tokens, ref_dict=dict(b), finalize=False, n_timesteps=1).shape[2] == 34
 
 
+def test_turbo_decoder_matches_original(reference, s3gens, ref_wav, monkeypatch):
+    from chatterbox.models.s3gen import S3Gen as Original
+
+    from chatterbox_vllm.models.s3gen import S3Gen
+    from chatterbox_vllm.models.s3gen.graphs import SolverGraphs
+    torch.manual_seed(1)
+    original, ours = Original(meanflow=True).eval(), S3Gen(meanflow=True).eval()
+    mixer = original.flow.decoder.estimator.time_embed_mixer
+    torch.nn.init.normal_(mixer.weight, std=0.02)  # its initial value ignores the end of the step
+    missing, unexpected = ours.load_state_dict(original.state_dict(), strict=False)
+    assert not missing and not unexpected
+
+    ref = s3gens[1].embed_ref(ref_wav, 24000)
+    decoder = ours.flow.decoder
+    noise, prompt = decoder.rand_noise, ref["prompt_feat"].shape[1]
+    monkeypatch.setattr(torch, "randn_like", lambda x: noise[:, :, : x.shape[2]].to(x))
+    monkeypatch.setattr(torch, "randn", lambda *size, **_: noise[:, :, prompt: prompt + size[2]].clone())
+    tokens = torch.randint(0, 6561, (1, 20))
+    mel_a = original.flow_inference(tokens, ref_dict=dict(ref), finalize=True)
+    mel_b = ours.flow_inference(tokens, ref_dict=dict(ref), finalize=True, n_timesteps=2)
+    assert torch.allclose(mel_a, mel_b, atol=1e-3)
+    monkeypatch.setattr(decoder, "graphs", SolverGraphs(decoder, 2, noise, buckets=(192, 384, 512)))
+    mel_c = ours.flow_inference(tokens, ref_dict=dict(ref), finalize=True, n_timesteps=2)
+    assert torch.allclose(mel_b, mel_c, atol=1e-3)
+
+
+def test_turbo_checkpoint(tmp_path, monkeypatch):
+    from safetensors.torch import save_file
+
+    from chatterbox_vllm.config import Settings
+    from chatterbox_vllm.core import loader
+    from chatterbox_vllm.models.s3gen import S3Gen
+    monkeypatch.setenv("CHATTERBOX_TURBO_DECODER", "1")
+    settings = Settings(model_dir=str(tmp_path), cfm_steps=6)
+    assert settings.flow_steps == 2
+    with pytest.raises(FileNotFoundError):
+        loader.fetch_s3gen(settings, tmp_path)
+    save_file(S3Gen(meanflow=True).state_dict(), tmp_path / loader.TURBO_WEIGHTS)
+    path = loader.fetch_s3gen(settings, tmp_path)
+    assert loader._load_s3gen(path, meanflow=True).flow.decoder.meanflow
+    with pytest.raises(RuntimeError):
+        loader._load_s3gen(path)  # the normal decoder must not accept these weights silently
+
+
 async def test_pipeline(s3gens, ref_wav, tmp_path, monkeypatch):
     """Everything except vLLM: checkpoint loading, voice sample, text, streaming."""
     from safetensors.torch import save_file

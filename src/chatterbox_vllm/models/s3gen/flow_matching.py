@@ -227,10 +227,22 @@ class CausalConditionalCFM(ConditionalCFM):
             if mel is not None:
                 return mel, None
         z = self.rand_noise[:, :, :mu.size(2)].to(mu.device).to(mu.dtype) * temperature
-        return self.solve_euler(z, t_span=self.time_steps(n_timesteps, mu), mu=mu, mask=mask, spks=spks, cond=cond), None
+        return self.solve(z, t_span=self.time_steps(n_timesteps, mu), mu=mu, mask=mask, spks=spks, cond=cond), None
+
+    @property
+    def meanflow(self):
+        return getattr(self.estimator, "time_embed_mixer", None) is not None
+
+    def solve(self, x, t_span, mu, mask, spks, cond):
+        if not self.meanflow:
+            return self.solve_euler(x, t_span=t_span, mu=mu, mask=mask, spks=spks, cond=cond)
+        # Guidance is already part of the distilled weights, so there is no second half to compute.
+        for t, r in zip(t_span[:-1, None], t_span[1:, None]):
+            x = x + (r - t) * self.estimator(x, mask, mu, t, spks, cond, r=r)
+        return x.float()
 
     def time_steps(self, n_timesteps, like):
         t_span = torch.linspace(0, 1, n_timesteps + 1, device=like.device, dtype=like.dtype)
-        if self.t_scheduler == 'cosine':
+        if self.t_scheduler == 'cosine' and not self.meanflow:
             t_span = 1 - torch.cos(t_span * 0.5 * torch.pi)
         return t_span

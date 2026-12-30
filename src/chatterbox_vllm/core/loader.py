@@ -16,6 +16,8 @@ from ..models.voice_encoder import VoiceEncoder
 from .voices import Voice, VoiceEncoderPipeline
 
 REPO_ID = "ResembleAI/chatterbox"
+TURBO_REPO_ID = "ResembleAI/chatterbox-turbo"
+TURBO_WEIGHTS = "s3gen_meanflow.safetensors"
 T3_WEIGHTS = "t3_mtl23ls_v3.safetensors"
 TOKENIZER = "grapheme_mtl_merged_expanded_v1.json"
 
@@ -30,7 +32,9 @@ class Components:
 
 
 def fetch_checkpoint(settings: Settings) -> Path:
-    files = [T3_WEIGHTS, TOKENIZER, "ve.pt", settings.s3gen_weights, "conds.pt"]
+    files = [T3_WEIGHTS, TOKENIZER, "ve.pt", "conds.pt"]
+    if not settings.turbo_decoder:
+        files.append(settings.s3gen_weights)
     if settings.model_dir:
         directory = Path(settings.model_dir)
         missing = [f for f in files if not (directory / f).is_file()]
@@ -41,6 +45,17 @@ def fetch_checkpoint(settings: Settings) -> Path:
     return Path(snapshot_download(REPO_ID, revision=settings.model_revision, allow_patterns=files))
 
 
+def fetch_s3gen(settings: Settings, ckpt: Path) -> Path:
+    if not settings.turbo_decoder:
+        return ckpt / settings.s3gen_weights
+    if settings.model_dir:
+        if not (ckpt / TURBO_WEIGHTS).is_file():
+            raise FileNotFoundError(f"{ckpt}: missing {TURBO_WEIGHTS}")
+        return ckpt / TURBO_WEIGHTS
+    from huggingface_hub import hf_hub_download
+    return Path(hf_hub_download(TURBO_REPO_ID, TURBO_WEIGHTS, revision=settings.turbo_revision))
+
+
 def make_vllm_model_dir(t3_weights: Path, num_hidden_layers: int = 30) -> Path:
     """vLLM wants a directory with config.json and weights."""
     directory = Path(tempfile.mkdtemp(prefix="chatterbox-t3-"))
@@ -49,9 +64,11 @@ def make_vllm_model_dir(t3_weights: Path, num_hidden_layers: int = 30) -> Path:
     return directory
 
 
-def _load_s3gen(path: Path) -> S3Gen:
-    s3gen = S3Gen()
-    missing, unexpected = s3gen.load_state_dict(torch.load(path, map_location="cpu", weights_only=True), strict=False)
+def _load_s3gen(path: Path, meanflow: bool = False) -> S3Gen:
+    s3gen = S3Gen(meanflow=meanflow)
+    weights = (load_file(path) if path.suffix == ".safetensors"
+               else torch.load(path, map_location="cpu", weights_only=True))
+    missing, unexpected = s3gen.load_state_dict(weights, strict=False)
     # The tokenizer buffers are computed at construction and not part of the checkpoint.
     missing = set(missing) - {"tokenizer._mel_filters", "tokenizer.window"}
     if missing or unexpected:
@@ -73,7 +90,7 @@ def load_components(settings: Settings, device: str) -> Components:
 
     voice_encoder = VoiceEncoder()
     voice_encoder.load_state_dict(torch.load(ckpt / "ve.pt", map_location="cpu", weights_only=True))
-    s3gen = _load_s3gen(ckpt / settings.s3gen_weights).to(device).eval()
+    s3gen = _load_s3gen(fetch_s3gen(settings, ckpt), settings.turbo_decoder).to(device).eval()
 
     conds = torch.load(ckpt / "conds.pt", map_location="cpu", weights_only=True)
     builtin = Voice(speaker_emb=conds["t3"]["speaker_emb"],

@@ -51,6 +51,7 @@ Stellschrauben in `.env`, danach `docker compose up -d`:
 | Variable | Standard | Wirkung |
 |---|---|---|
 | `CHATTERBOX_CFM_STEPS` | 6 | Weniger ist schneller, kostet aber Qualität. Original: 10 |
+| `CHATTERBOX_TURBO_DECODER` | 0 | `1` nimmt den Decoder von [Chatterbox Turbo](https://huggingface.co/ResembleAI/chatterbox-turbo). Er kommt mit 2 Schritten aus, `CHATTERBOX_CFM_STEPS` und `CHATTERBOX_S3GEN_WEIGHTS` gelten dann nicht. Lädt einmalig 1 GB |
 | `CHATTERBOX_REFERENCE_SECONDS` | 6 | Genutzte Länge des Sprachsamples (3 bis 10), kürzer beschleunigt jedes Stück |
 | `CHATTERBOX_FIRST_CHUNK_TOKENS` | 12 | Größe des ersten Stücks, 25 Tokens sind eine Sekunde |
 | `CHATTERBOX_CHUNK_TOKENS` | 25 | Mindestgröße der weiteren Stücke |
