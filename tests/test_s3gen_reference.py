@@ -83,7 +83,7 @@ def test_turbo_checkpoint(tmp_path, monkeypatch):
     from chatterbox_vllm.config import Settings
     from chatterbox_vllm.core import loader
     from chatterbox_vllm.models.s3gen import S3Gen
-    monkeypatch.setenv("CHATTERBOX_TURBO_DECODER", "1")
+    monkeypatch.delenv("CHATTERBOX_TURBO_DECODER", raising=False)  # it is the default
     settings = Settings(model_dir=str(tmp_path), cfm_steps=6)
     assert settings.flow_steps == 2
     with pytest.raises(FileNotFoundError):
@@ -144,7 +144,7 @@ async def test_pipeline(s3gens, ref_wav, tmp_path, monkeypatch):
                 self.cancelled = True
                 raise
 
-    settings = Settings(model_dir=str(ckpt), voices_dir=voices, cfm_steps=1, segment_chars=40)
+    settings = Settings(model_dir=str(ckpt), voices_dir=voices, turbo_decoder=False, cfm_steps=1, segment_chars=40)
     components = load_components(settings, "cpu")
     assert json.loads((components.t3_model_dir / "config.json").read_text())["num_hidden_layers"] == 3
     monkeypatch.setattr(components.voices, "_speech_spans", lambda wav: [(0, len(wav))])  # a tone is not speech

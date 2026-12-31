@@ -28,5 +28,5 @@ included as licenses/Apache-2.0.txt.
 The files were changed for this project; the Git history shows how.
 
 The model weights are not part of this repository. They are downloaded from
-https://huggingface.co/ResembleAI/chatterbox at the first start, and with
-CHATTERBOX_TURBO_DECODER=1 also from https://huggingface.co/ResembleAI/chatterbox-turbo.
+https://huggingface.co/ResembleAI/chatterbox and
+https://huggingface.co/ResembleAI/chatterbox-turbo at the first start.

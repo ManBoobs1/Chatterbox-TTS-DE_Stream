@@ -5,7 +5,7 @@ Deutsche Sprachausgabe mit eigener Stimme, die schon spricht, während sie noch 
 [vLLM](https://github.com/vllm-project/vllm), mit OpenAI-kompatibler API, Wyoming für Home Assistant und kleiner
 Weboberfläche.
 
-Auf einer RTX 3090 (Windows, WSL2) beginnt ein Wetterbericht von 30 Sekunden im Median nach 0,44 Sekunden und läuft
+Auf einer RTX 3090 (Windows, WSL2) beginnt ein Wetterbericht von 30 Sekunden im Median nach 0,31 Sekunden und läuft
 ohne Lücken durch. Belegt werden dabei bis zu 8 GB Grafikspeicher.
 
 - **Streaming:** Das erste Audio kommt, sobald etwa eine halbe Sekunde Sprache erzeugt ist, nicht erst am Ende.
@@ -50,8 +50,8 @@ Stellschrauben in `.env`, danach `docker compose up -d`:
 
 | Variable | Standard | Wirkung |
 |---|---|---|
-| `CHATTERBOX_CFM_STEPS` | 6 | Weniger ist schneller, kostet aber Qualität. Original: 10 |
-| `CHATTERBOX_TURBO_DECODER` | 0 | `1` nimmt den Decoder von [Chatterbox Turbo](https://huggingface.co/ResembleAI/chatterbox-turbo). Er kommt mit 2 Schritten aus, `CHATTERBOX_CFM_STEPS` und `CHATTERBOX_S3GEN_WEIGHTS` gelten dann nicht. Lädt einmalig 1 GB |
+| `CHATTERBOX_TURBO_DECODER` | 1 | Decoder von [Chatterbox Turbo](https://huggingface.co/ResembleAI/chatterbox-turbo), der mit 2 Schritten auskommt. `0` nimmt den Decoder des Originals |
+| `CHATTERBOX_CFM_STEPS` | 6 | Schritte des Original-Decoders, nur mit `CHATTERBOX_TURBO_DECODER=0`. Weniger ist schneller, kostet aber Qualität. Original: 10 |
 | `CHATTERBOX_REFERENCE_SECONDS` | 6 | Genutzte Länge des Sprachsamples (3 bis 10), kürzer beschleunigt jedes Stück |
 | `CHATTERBOX_FIRST_CHUNK_TOKENS` | 12 | Größe des ersten Stücks, 25 Tokens sind eine Sekunde |
 | `CHATTERBOX_CHUNK_TOKENS` | 25 | Mindestgröße der weiteren Stücke |
@@ -59,7 +59,7 @@ Stellschrauben in `.env`, danach `docker compose up -d`:
 | `CHATTERBOX_CFG_SCALE` | 0.5 | Wie streng sich das Modell an den Text hält |
 | `CHATTERBOX_MAX_BATCH_SIZE` | 4 | Gleichzeitige Anfragen in T3, kleiner spart Speicher |
 | `CHATTERBOX_CUDA_GRAPHS` | 1 | Schnellere Berechnung, dafür längerer Start und mehr Grafikspeicher |
-| `CHATTERBOX_S3GEN_WEIGHTS` | s3gen.pt | `s3gen_v3.pt` ist ein neu trainierter Vocoder von Resemble, undokumentiert, zum Vergleichen |
+| `CHATTERBOX_S3GEN_WEIGHTS` | s3gen.pt | Nur mit `CHATTERBOX_TURBO_DECODER=0`. `s3gen_v3.pt` ist ein neu trainierter Vocoder von Resemble, undokumentiert, zum Vergleichen |
 | `CHATTERBOX_MODEL_REVISION` | `5bb1f6e…` | Geprüfter Stand des Modells auf Hugging Face, `main` nimmt immer den neuesten |
 
 ## Home Assistant
@@ -113,6 +113,7 @@ Gegenüber [vllm-chatterbox-stream](https://github.com/wuxuedaifu/vllm-chatterbo
 - Die Steuerung durch den Text (Classifier-Free Guidance) rechnet jetzt beide Hälften mit eigenem Zwischenspeicher.
   Vorher landete nur die Hälfte mit Text im KV-Cache.
 - Erzeugte Tokens bekommen die gelernten Positionen des Originals, die vorher fehlten.
+- Der Decoder von Chatterbox Turbo ersetzt den des Originals und braucht 2 statt 10 Schritte.
 - S3Gen läuft über aufgezeichnete CUDA-Graphen, das verkürzt die Zeit bis zum ersten Ton deutlich.
 - Deutsche Textaufbereitung, Aufteilung in Abschnitte, Stimmen als Ordner, Weboberfläche, Wyoming, Messwerkzeug.
 

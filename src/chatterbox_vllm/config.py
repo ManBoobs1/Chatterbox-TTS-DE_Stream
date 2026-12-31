@@ -27,11 +27,12 @@ class Settings:
 
     wyoming_port: int = _field("WYOMING_PORT", 10200, int)  # Home Assistant, 0: off
 
-    # "s3gen_v3.pt" has a retrained vocoder. Resemble published it with V3, but uses s3gen.pt itself.
+    # Only without the Turbo decoder. "s3gen_v3.pt" has a retrained vocoder.
+    # Resemble published it with V3, but uses s3gen.pt itself.
     s3gen_weights: str = _field("S3GEN_WEIGHTS", "s3gen.pt")
 
     # Decoder distilled for Chatterbox Turbo. Needs only two steps and replaces s3gen_weights and cfm_steps.
-    turbo_decoder: bool = _field("TURBO_DECODER", False, bool)
+    turbo_decoder: bool = _field("TURBO_DECODER", True, bool)
     turbo_revision: str = _field("TURBO_REVISION", "749d1c1a46eb10492095d68fbcf55691ccf137cd")
 
     # T3 (vLLM)
